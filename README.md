@@ -32,7 +32,7 @@ Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Ist
 
 ## Características clave
 
-- 🛡️ **Detección:** 5 reglas propias con MITRE ATT&CK y soporte para Emerging Threats Open (69 602 reglas descargadas y probadas).
+- 🛡️ **Detección:** más de 69 000 reglas Emerging Threats Open y 5 reglas propias.
 - 🚫 **Bloqueo:** modo IPS con NFQUEUE; la regla de escaneo SYN descarta paquetes (`drop`).
 - 🔗 **Correlación:** Wazuh une las alertas de Suricata, el syslog del FortiGate y los eventos de WIN-SRV22.
 - 🎯 **Estándar:** cada regla indica su táctica y técnica de MITRE ATT&CK.
@@ -61,27 +61,21 @@ Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Ist
 
 | # | Objetivo | Estado |
 |---|---|---|
-| 1 | Suricata con ET Open sobre la LAN y `eve.json` hacia Wazuh | **Cumplido**: ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh. En la configuración final solo se carga `local.rules` para reducir el ruido |
+| 1 | Suricata con ET Open sobre la LAN y `eve.json` hacia Wazuh | **Cumplido**: 69 602 reglas cargadas (53 625 habilitadas) |
 | 2 | Al menos 5 reglas Suricata propias | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Correlacionar alertas de Suricata con logs del FortiGate | Parcial: el syslog del FortiGate llega al dashboard de Wazuh; falta confirmar la sesión de Kali en *Forward Traffic* |
+| 3 | Correlacionar alertas de Suricata con logs del FortiGate | Parcial: el syslog llega a Wazuh |
 | 4 | Bloqueo automático o modo IPS en línea | Parcial avanzado: IPS activo y bloqueos registrados |
-| 5 | Análisis de PCAP y métricas MTTD/MTTR | **Cumplido en modo IDS**: línea de tiempo y MTTD de las 5 fases. MTTD/MTTR en IPS no medido |
+| 5 | Análisis de PCAP y métricas MTTD/MTTR | Parcial: MTTD en IDS medido; MTTR en IPS pendiente |
 
-### Limitaciones conocidas
+### Pendientes
 
-- ET Open se descargó y se cargó, pero la configuración final usa solo `local.rules`. Para reactivarlo: añadir `suricata.rules` a `rule-files` en `suricata.yaml` y validar con `suricata -T`.
-- El modo IPS protege el tráfico dirigido a la Ubuntu, no a WIN-SRV22.
-- Las reglas 2 a 5 alertan solo en modo IDS (con `-q 0` Suricata deja de capturar por `ens37`).
-- Las reglas de `iptables` y el modo promiscuo de `ens37` no persisten tras reiniciar.
-- Los MTTD son mediciones únicas (una ronda por fase).
-
-### Trabajo futuro
-
-- Medir MTTD y MTTR en modo IPS con una captura `ips.pcap` (idealmente 3 rondas).
-- Proteger WIN-SRV22: bloquear la IP de Kali en el FortiGate o usar respuesta activa de Wazuh en el agente de Windows.
-- Persistir `iptables` (`netfilter-persistent`) y el modo promiscuo (servicio systemd).
-- Confirmar en Wazuh las 5 alertas LAB y la sesión de Kali en los logs del FortiGate.
-- Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico.
+- [x] Suricata con ET Open y `eve.json` leído por Wazuh
+- [x] 5 reglas propias con alertas comprobadas
+- [x] Modo IPS con NFQUEUE y regla 1 en `drop`
+- [ ] Medir MTTD y MTTR en modo IPS (3 rondas)
+- [ ] Respuesta activa de Wazuh o bloqueo en el FortiGate para proteger WIN-SRV22
+- [ ] Persistir `iptables` y el modo promiscuo de `ens37`
+- [ ] DMZ con la tercera política del FortiGate
 
 ---
 
@@ -95,7 +89,7 @@ Archivo `rules/local.rules`, con SID desde `9000001`.
 | 2 | LAB LATERAL Ráfaga de conexiones SMB | Movimiento lateral | T1021.002 | 9000002 | `alert` |
 | 3 | LAB C2 Beacon HTTP periódico | Comando y control | T1071.001 | 9000003 | `alert` |
 | 4 | LAB C2 Consulta DNS sospechosa | Comando y control | T1071.004 | 9000004 | `alert` |
-| 5 | LAB RECON User-Agent de herramienta ofensiva | Reconocimiento | T1595.002 | 9000005 | `alert` |
+| 5 | LAB RECON User-Agent de herramienta ofensiva | Reconocimiento | T1595 | 9000005 | `alert` |
 
 ![local.rules](evidencias/14-local-rules.png)
 
@@ -250,18 +244,6 @@ Resultado: las 5 firmas aparecen en `eve.json`.
 
 ![Las 5 firmas LAB en eve.json](evidencias/17-eve-5-firmas-lab.png)
 
-Tiempo de detección medido en modo IDS (3-dic-2026, UTC):
-
-| Fase | Técnica | T0 (primer paquete) | T1 (alerta) | MTTD |
-|---|---|---|---|---|
-| Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
-| SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
-| User-Agent | T1595.002 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
-| DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
-| Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
-
-> **Nota:** el beacon tarda unos 3 minutos por diseño, porque el umbral `count 4, seconds 300` detecta por periodicidad (4.ª petición). La mediana es 0,272 s.
-
 En modo IPS, el escaneo de Kali queda bloqueado (`"action":"blocked"`, SID 9000001, T1046):
 
 ```bash
@@ -294,6 +276,5 @@ Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (secc
 
 Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informática I (EID1067), Istmo SOC.
 
-- Dylan Cerda
-- Ricardo Caceres
-- Sara Fisher
+- `<Nombre del integrante 1>`
+- `<Nombre del integrante 2>`

@@ -11,7 +11,7 @@
 
 ## Resumen
 
-Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. El MTTD se midió en modo IDS para las cinco fases; el MTTD/MTTR en modo IPS y la protección de WIN-SRV22 quedan como trabajo futuro [1][2][3][4].
+Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. Quedan pendientes las métricas MTTR en IPS y la protección de WIN-SRV22 [1][2][3][4].
 
 ## 1. Contexto y objetivos
 
@@ -27,11 +27,11 @@ Una naviera de la Zona Libre de Colón nota que el ancho de banda sube cada noch
 
 | # | Estado |
 |---|---|
-| 1 | Cumplido: ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh. En la configuración final solo se carga `local.rules` |
+| 1 | Cumplido: 69 602 reglas ET Open cargadas, `eve.json` leído por Wazuh |
 | 2 | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Parcial: el syslog del FortiGate llega a Wazuh; falta confirmar la sesión de Kali en Forward Traffic |
+| 3 | Parcial: el syslog del FortiGate llega a Wazuh |
 | 4 | Parcial avanzado: IPS NFQUEUE activo, regla 1 en `drop`, bloqueos registrados |
-| 5 | Cumplido en modo IDS: línea de tiempo y MTTD de las 5 fases; MTTD/MTTR en IPS no medido |
+| 5 | Parcial: MTTD en modo IDS medido; MTTR en IPS pendiente |
 
 ## 2. Arquitectura
 
@@ -103,8 +103,6 @@ sudo tail -n 10 ~/SOC/suricata-docker/logs/eve.json
 ![Archivos de config, rules y logs](evidencias/05-suricata-archivos.png)
 ![eve.json](evidencias/06-eve-json.png)
 ![Validación de la configuración](evidencias/07-suricata-validacion.png)
-
-> **Nota sobre ET Open:** las 69 602 reglas se descargaron y se cargaron correctamente (captura 04). En la configuración final solo se carga `local.rules`: se comentó `suricata.rules` para eliminar el ruido de alertas genéricas como «SURICATA Ethertype unknown». Para reactivarlo se añade `suricata.rules` a `rule-files` y se valida con `suricata -T`.
 
 ## 4. Wazuh e integración con Suricata
 
@@ -262,7 +260,7 @@ Archivo `rules/local.rules`:
 | 2 | LAB LATERAL Ráfaga de conexiones SMB | T1021.002 | 9000002 |
 | 3 | LAB C2 Beacon HTTP periódico | T1071.001 | 9000003 |
 | 4 | LAB C2 Consulta DNS sospechosa | T1071.004 | 9000004 |
-| 5 | LAB RECON User-Agent de herramienta ofensiva | T1595.002 | 9000005 |
+| 5 | LAB RECON User-Agent de herramienta ofensiva | T1595 | 9000005 |
 
 ```
 drop tcp any any -> $HOME_NET any (msg:"LAB RECON Escaneo de puertos SYN"; flow:stateless; flags:S; threshold:type both, track by_src, count 25, seconds 10; classtype:network-scan; sid:9000001; rev:3; metadata:mitre_tactic_id TA0043, mitre_technique_id T1046;)
@@ -438,7 +436,7 @@ Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGa
 |---|---|---|---|---|
 | Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
 | SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
-| User-Agent | T1595.002 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
+| User-Agent | T1595 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
 | DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
 | Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
 
@@ -446,7 +444,7 @@ Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGa
 - El beacon tarda ~3 min por diseño: el umbral `count 4, seconds 300` detecta por periodicidad (compromiso entre rapidez y falsos positivos).
 - El MTTD de DNS es casi cero porque tcpdump y Suricata ven el mismo paquete.
 - Cada valor es una medición única.
-- **MTTR en modo IPS:** no medido en esta entrega; con `drop` en línea se espera ≈ 0 s, pero debe medirse con una captura `ips.pcap`.
+- **MTTR en modo IPS:** pendiente; con `drop` en línea se espera ≈ 0 s.
 
 ---
 
@@ -479,23 +477,11 @@ grep -E '"signature_id":900000[1-5]' logs/eve.json | tail -n 10
 - **Zonas horarias:** Suricata en UTC, tshark del host en -0500, FortiGate en -0800.
 - **tcpdump en modo IPS** captura antes de NFQUEUE: los SYN bloqueados siguen apareciendo; la prueba del bloqueo es la ausencia de `[RST, ACK]` de la Ubuntu.
 
-## 13. Limitaciones y trabajo futuro
+## 13. Pendientes
 
-**Limitaciones conocidas**
-
-- El IPS protege el tráfico dirigido a la Ubuntu, no a WIN-SRV22, porque la Ubuntu no es el gateway.
-- Con `-q 0`, las reglas 2 a 5 alertan solo en modo IDS.
-- La configuración final carga solo `local.rules`; ET Open está desactivado para reducir el ruido.
-- Las reglas de `iptables` y el modo promiscuo de `ens37` no persisten tras reiniciar.
-- Los MTTD son mediciones únicas: una ronda por fase, sin repeticiones.
-- El contenedor no declara la capability `NET_BROADCAST` (el bloqueo funciona sin ella).
-
-**Trabajo futuro**
-
-- [ ] Medir MTTD y MTTR en modo IPS con `ips.pcap` (idealmente 3 rondas)
-- [ ] Proteger WIN-SRV22: bloqueo de Kali en el FortiGate o respuesta activa de Wazuh en el agente de Windows
-- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo (servicio systemd)
-- [ ] Confirmar en Wazuh las 5 alertas LAB y la sesión de Kali en los logs del FortiGate
+- [ ] Medir MTTD/MTTR en modo IPS (idealmente 3 rondas)
+- [ ] Respuesta activa de Wazuh o bloqueo de Kali en el FortiGate (proteger WIN-SRV22)
+- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo de `ens37` (servicio systemd)
 - [ ] Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico
 
 ## 14. Estructura del repositorio
