@@ -17,7 +17,13 @@ Este informe documenta el despliegue de un sistema de detección y bloqueo de in
 
 Una naviera de la Zona Libre de Colón nota que el ancho de banda sube cada noche a las 3:00 a.m. El firewall dejó pasar al atacante y TI no ve lo que ocurre dentro de la red.
 
+**Pregunta esencial:** ¿cómo ver y detener lo que ocurre dentro de la red cuando el firewall perimetral ya dejó pasar al atacante?
+
 **Reto:** detectar las tres etapas de una intrusión (reconocimiento, movimiento lateral y C2) y bloquear al menos una automáticamente.
+
+**Objetivo general:** implementar y operar un sistema de detección y prevención de intrusiones de red con Suricata y FortiGate, correlacionado en Wazuh, para identificar y contener amenazas internas y externas.
+
+**Objetivos específicos:**
 
 1. Suricata con Emerging Threats Open sobre la LAN y `eve.json` hacia Wazuh.
 2. Al menos 5 reglas Suricata propias.
@@ -516,6 +522,14 @@ Los certificados de Wazuh, `eve.json`, `suricata.rules` y los PCAP no se publica
 | Riesgo operativo | Bajo | Si el contenedor cae sin `--queue-bypass`, se pierde la red |
 
 ## 15. Conclusiones
+
+**Respuesta a la pregunta esencial**
+
+*¿Cómo ver y detener lo que ocurre dentro de la red cuando el firewall perimetral ya dejó pasar al atacante?*
+
+- **Ver:** Suricata escucha la LAN (`ens37`, en modo promiscuo) y analiza el tráfico que el FortiGate ya dejó pasar. Con `nat disable` en la política WAN→LAN, ve la IP real del atacante. Sus cinco reglas propias detectaron el reconocimiento, el movimiento lateral y el C2, con un MTTD de entre 0,082 s y 180,110 s.
+- **Correlacionar:** Wazuh reúne en un solo panel las alertas de Suricata (`eve.json`), el syslog del FortiGate y los eventos del agente de WIN-SRV22.
+- **Detener:** con el modo IPS (`-q 0` y NFQUEUE), la regla 1 pasa a `drop` y el escaneo de puertos de Kali queda bloqueado (`"action":"blocked"`).
 
 **Conclusiones**
 

@@ -10,6 +10,10 @@
 
 **Suricata** corre en Docker en modo **IDS o IPS**, **Wazuh** correlaciona sus alertas con los logs del **FortiGate**, y cada regla propia está mapeada a una técnica de **MITRE ATT&CK**.
 
+**Pregunta esencial:** ¿cómo ver y detener lo que ocurre dentro de la red cuando el firewall perimetral ya dejó pasar al atacante?
+
+**Respuesta:** poniendo Suricata dentro de la LAN, donde ve el tráfico que el firewall ya dejó pasar; correlacionando sus alertas en Wazuh con los logs del FortiGate y los eventos de WIN-SRV22; y bloqueando en línea con el modo IPS (NFQUEUE y reglas `drop`).
+
 Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Istmo SOC – Técnicas de Seguridad Informática I (EID1067). NIST CSF 2.0: Detectar y Responder.
 
 ---
@@ -329,9 +333,9 @@ Un detalle sobre el ruido: las alertas «SURICATA Ethertype unknown» son del de
 
 ## Créditos
 
-Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informatica I.
-
+Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informática I .
 
 - `Ricardo Caceres`
 - `Dylan Cerda`
 - `Sara Fisher`
+
