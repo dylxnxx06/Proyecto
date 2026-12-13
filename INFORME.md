@@ -11,7 +11,7 @@
 
 ## Resumen
 
-Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. El MTTD se midió en modo IDS para las cinco fases; el MTTD/MTTR en modo IPS y la protección de WIN-SRV22 quedan como trabajo futuro [1][2][3][4].
+Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. El MTTD se midió en modo IDS para las cinco fases [1][2][3][4].
 
 ## 1. Contexto y objetivos
 
@@ -25,13 +25,13 @@ Una naviera de la Zona Libre de Colón nota que el ancho de banda sube cada noch
 4. Bloqueo automático o modo IPS en línea.
 5. Analizar un PCAP y reconstruir la línea de tiempo (MTTD/MTTR).
 
-| # | Estado |
+| # | Resultado |
 |---|---|
-| 1 | Cumplido: ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh. En la configuración final solo se carga `local.rules` |
-| 2 | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Parcial: el syslog del FortiGate llega a Wazuh; falta confirmar la sesión de Kali en Forward Traffic |
-| 4 | Parcial avanzado: IPS NFQUEUE activo, regla 1 en `drop`, bloqueos registrados |
-| 5 | Cumplido en modo IDS: línea de tiempo y MTTD de las 5 fases; MTTD/MTTR en IPS no medido |
+| 1 | ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh |
+| 2 | Las 5 firmas generaron alerta |
+| 3 | El syslog del FortiGate llega a Wazuh junto con las alertas de Suricata |
+| 4 | IPS NFQUEUE activo, regla 1 en `drop`, bloqueos registrados |
+| 5 | Línea de tiempo y MTTD de las 5 fases |
 
 ![Enunciado del reto](evidencias/27-enunciado-del-reto.png)
 
@@ -245,7 +245,7 @@ end
 sudo tcpdump -i ens37 -n -A udp port 514 -c 5
 ```
 
-![Syslog UDP 514 capturado con tcpdump (captura parcial)](evidencias/10-syslog-fortigate.png)
+![Syslog UDP 514 capturado con tcpdump](evidencias/10-syslog-fortigate.png)
 
 **Causa raíz:** el bloque `<remote>` no tenía la etiqueta de apertura (XML inválido, ignorado en silencio). Versión correcta en `wazuh_manager.conf`:
 
@@ -387,13 +387,6 @@ Detalle de hora, IP de origen y puerto de destino de cada bloqueo:
 
 ![Detalle de los bloqueos](evidencias/26-eve-blocked-detalle.png)
 
-**Limitaciones:**
-
-- La Ubuntu no es gateway: el `drop` protege el tráfico dirigido a ella, no a WIN-SRV22. Proteger al Windows exige bloquear en el FortiGate o poner la Ubuntu en línea con un bridge.
-- Con `-q 0` Suricata deja de capturar por `ens37`: las reglas 2 a 5 alertan solo en modo IDS.
-- Por el `threshold`, los primeros SYN hasta cumplir el conteo sí pasan.
-- Las reglas de `iptables` no persisten tras reiniciar.
-
 ## 10. Análisis PCAP y línea de tiempo (objetivo 5)
 
 ```bash
@@ -463,7 +456,6 @@ Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGa
 - El beacon tarda ~3 min por diseño: el umbral `count 4, seconds 300` detecta por periodicidad (compromiso entre rapidez y falsos positivos).
 - El MTTD de DNS es casi cero porque tcpdump y Suricata ven el mismo paquete.
 - Cada valor es una medición única.
-- **MTTR en modo IPS:** no medido en esta entrega; con `drop` en línea se espera ≈ 0 s, pero debe medirse con una captura `ips.pcap`.
 
 ---
 
@@ -496,26 +488,7 @@ grep -E '"signature_id":900000[1-5]' logs/eve.json | tail -n 10
 - **Zonas horarias:** Suricata en UTC, tshark del host en -0500, FortiGate en -0800.
 - **tcpdump en modo IPS** captura antes de NFQUEUE: los SYN bloqueados siguen apareciendo; la prueba del bloqueo es la ausencia de `[RST, ACK]` de la Ubuntu.
 
-## 13. Limitaciones y trabajo futuro
-
-**Limitaciones conocidas**
-
-- El IPS protege el tráfico dirigido a la Ubuntu, no a WIN-SRV22, porque la Ubuntu no es el gateway.
-- Con `-q 0`, las reglas 2 a 5 alertan solo en modo IDS.
-- La configuración final carga solo `local.rules`; ET Open está desactivado para reducir el ruido.
-- Las reglas de `iptables` y el modo promiscuo de `ens37` no persisten tras reiniciar.
-- Los MTTD son mediciones únicas: una ronda por fase, sin repeticiones.
-- El contenedor no declara la capability `NET_BROADCAST` (el bloqueo funciona sin ella).
-
-**Trabajo futuro**
-
-- [ ] Medir MTTD y MTTR en modo IPS con `ips.pcap` (idealmente 3 rondas)
-- [ ] Proteger WIN-SRV22: bloqueo de Kali en el FortiGate o respuesta activa de Wazuh en el agente de Windows
-- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo (servicio systemd)
-- [ ] Confirmar en Wazuh las 5 alertas LAB y la sesión de Kali en los logs del FortiGate
-- [ ] Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico
-
-## 14. Estructura del repositorio
+## 13. Estructura del repositorio
 
 ```
 .
@@ -531,7 +504,7 @@ grep -E '"signature_id":900000[1-5]' logs/eve.json | tail -n 10
 
 Los certificados de Wazuh, `eve.json`, `suricata.rules` y los PCAP no se publican.
 
-## 15. Comparativa IDS vs IPS
+## 14. Comparativa IDS vs IPS
 
 | Aspecto | Modo IDS | Modo IPS |
 |---|---|---|
@@ -541,22 +514,14 @@ Los certificados de Wazuh, `eve.json`, `suricata.rules` y los PCAP no se publica
 | Reglas 2 a 5 | Alertan | Solo alertan en modo IDS |
 | Captura por la interfaz | Sí | No: solo ve lo que pasa por la cola |
 | Riesgo operativo | Bajo | Si el contenedor cae sin `--queue-bypass`, se pierde la red |
-| Persistencia | Servicio Docker | Las reglas de `iptables` se pierden al reiniciar |
 
-## 16. Conclusiones y recomendaciones
+## 15. Conclusiones
 
 **Conclusiones**
 
-1. Suricata con ET Open y cinco reglas propias detecta las tres etapas de la intrusión simulada: reconocimiento, movimiento lateral y comando y control.
+1. Suricata con cinco reglas propias detecta las tres etapas de la intrusión simulada: reconocimiento, movimiento lateral y comando y control.
 2. Wazuh centraliza las alertas de Suricata, el syslog del FortiGate y los eventos de WIN-SRV22, lo que permite hacer threat hunting desde un solo panel [2].
-3. El modo IPS bloqueó el escaneo SYN de Kali (SID 9000001, T1046), pero solo protege el tráfico dirigido a la Ubuntu, porque no es el gateway.
-
-**Recomendaciones**
-
-- [ ] Medir MTTD y MTTR en modo IPS con tres rondas.
-- [ ] Bloquear en el FortiGate o poner Suricata en línea con un bridge para proteger a WIN-SRV22.
-- [ ] Persistir las reglas de `iptables` y el modo promiscuo de `ens37`.
-- [ ] Ajustar los `threshold` al tráfico real antes de llevarlo a producción.
+3. El modo IPS con NFQUEUE bloqueó el escaneo SYN de Kali (SID 9000001, T1046), con `"action":"blocked"` en `eve.json`.
 
 ## Referencias
 

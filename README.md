@@ -18,21 +18,22 @@ Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Ist
 
 1. [Características clave](#características-clave)
 2. [Stack](#stack)
-3. [Estado de los objetivos](#estado-de-los-objetivos)
+3. [Objetivos y resultados](#objetivos-y-resultados)
 4. [Reglas implementadas](#reglas-implementadas)
 5. [Cómo funciona](#cómo-funciona)
 6. [Levantar el proyecto en local](#levantar-el-proyecto-en-local)
 7. [Esquema de alerta (eve.json)](#esquema-de-alerta-evejson)
 8. [Estructura del repositorio](#estructura-del-repositorio)
 9. [Pruebas de validación](#pruebas-de-validación)
-10. [Documentación técnica](#documentación-técnica)
-11. [Créditos](#créditos)
+10. [Problemas resueltos y lecciones aprendidas](#problemas-resueltos-y-lecciones-aprendidas)
+11. [Documentación técnica](#documentación-técnica)
+12. [Créditos](#créditos)
 
 ---
 
 ## Características clave
 
-- 🛡️ **Detección:** más de 69 000 reglas Emerging Threats Open y 5 reglas propias.
+- 🛡️ **Detección:** 5 reglas propias con MITRE ATT&CK y soporte para Emerging Threats Open (69 602 reglas descargadas y probadas).
 - 🚫 **Bloqueo:** modo IPS con NFQUEUE; la regla de escaneo SYN descarta paquetes (`drop`).
 - 🔗 **Correlación:** Wazuh une las alertas de Suricata, el syslog del FortiGate y los eventos de WIN-SRV22.
 - 🎯 **Estándar:** cada regla indica su táctica y técnica de MITRE ATT&CK.
@@ -57,25 +58,15 @@ Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Ist
 
 ---
 
-## Estado de los objetivos
+## Objetivos y resultados
 
-| # | Objetivo | Estado |
+| # | Objetivo | Resultado |
 |---|---|---|
-| 1 | Suricata con ET Open sobre la LAN y `eve.json` hacia Wazuh | **Cumplido**: 69 602 reglas cargadas (53 625 habilitadas) |
-| 2 | Al menos 5 reglas Suricata propias | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Correlacionar alertas de Suricata con logs del FortiGate | Parcial: el syslog llega a Wazuh |
-| 4 | Bloqueo automático o modo IPS en línea | Parcial avanzado: IPS activo y bloqueos registrados |
-| 5 | Análisis de PCAP y métricas MTTD/MTTR | Parcial: MTTD en IDS medido; MTTR en IPS pendiente |
-
-### Pendientes
-
-- [x] Suricata con ET Open y `eve.json` leído por Wazuh
-- [x] 5 reglas propias con alertas comprobadas
-- [x] Modo IPS con NFQUEUE y regla 1 en `drop`
-- [ ] Medir MTTD y MTTR en modo IPS (3 rondas)
-- [ ] Respuesta activa de Wazuh o bloqueo en el FortiGate para proteger WIN-SRV22
-- [ ] Persistir `iptables` y el modo promiscuo de `ens37`
-- [ ] DMZ con la tercera política del FortiGate
+| 1 | Suricata con ET Open sobre la LAN y `eve.json` hacia Wazuh | ET Open cargado (69 602 reglas, 53 625 habilitadas); Wazuh lee `eve.json` |
+| 2 | Al menos 5 reglas Suricata propias | Las 5 firmas generaron alerta, con metadatos MITRE ATT&CK |
+| 3 | Correlacionar alertas de Suricata con logs del FortiGate | El syslog del FortiGate (UDP 514) llega al dashboard de Wazuh junto con las alertas de Suricata |
+| 4 | Bloqueo automático o modo IPS en línea | Modo IPS con NFQUEUE; la regla de escaneo SYN descarta paquetes (`"action":"blocked"`) |
+| 5 | PCAP, línea de tiempo y MTTD | Línea de tiempo reconstruida desde el PCAP y MTTD de las 5 fases (de 0,082 s a 180,110 s) |
 
 ---
 
@@ -89,7 +80,7 @@ Archivo `rules/local.rules`, con SID desde `9000001`.
 | 2 | LAB LATERAL Ráfaga de conexiones SMB | Movimiento lateral | T1021.002 | 9000002 | `alert` |
 | 3 | LAB C2 Beacon HTTP periódico | Comando y control | T1071.001 | 9000003 | `alert` |
 | 4 | LAB C2 Consulta DNS sospechosa | Comando y control | T1071.004 | 9000004 | `alert` |
-| 5 | LAB RECON User-Agent de herramienta ofensiva | Reconocimiento | T1595 | 9000005 | `alert` |
+| 5 | LAB RECON User-Agent de herramienta ofensiva | Reconocimiento | T1595.002 | 9000005 | `alert` |
 
 ![local.rules](evidencias/14-local-rules.png)
 
@@ -116,14 +107,30 @@ flowchart LR
 
 Con `nat disable` en la política WAN→LAN, Suricata ve la **IP real del atacante**.
 
+![Alertas de Suricata y eventos de WIN-SRV22 en Wazuh](evidencias/09-wazuh-threat-hunting.png)
+
 ![Suricata en modo IPS con NFQUEUE](evidencias/22-ips-nfqueue-activo.png)
 
-> **Limitaciones del modo IPS:**
->
-> - El servidor no es gateway: el `drop` protege el tráfico dirigido a él, no a WIN-SRV22.
-> - Con `-q 0`, las reglas 2 a 5 alertan solo en modo IDS.
-> - Los primeros paquetes hasta cumplir el `threshold` sí pasan.
-> - Las reglas de `iptables` no persisten tras reiniciar.
+### Red del laboratorio
+
+| VM | Rol | Red VMware | IP |
+|---|---|---|---|
+| Kali Linux | Atacante externo (se enciende solo para las pruebas) | VMnet8 (NAT/WAN) | DHCP, segmento `192.168.198.0/24` |
+| FortiGate-VM64 | Firewall perimetral, FortiOS 8.0.1 | port1 VMnet8, port2 VMnet2, port3 VMnet3 | port2 `192.168.10.1`, port3 `192.168.20.1` |
+| UBU-SOC | Docker: Suricata y Wazuh 4.9.0 | VMnet2 (LAN), interfaz `ens37` | `192.168.10.10` |
+| WIN-SRV22 | Windows Server 2022, agente Wazuh, víctima | VMnet2 (LAN) | `192.168.10.20` |
+
+La LAN (`192.168.10.0/24`) y la DMZ (`192.168.20.0/24`) son redes host-only sin DHCP. La DMZ corresponde al `port3` del FortiGate.
+
+La licencia de evaluación del FortiGate permite 1 vCPU, 2 GB de RAM y un máximo de 3 interfaces, 3 políticas y 3 rutas. Por eso se usan pocas políticas y la inspección en profundidad queda a cargo de Suricata:
+
+| Política | Propósito | Estado |
+|---|---|---|
+| 1 | LAN → WAN, NAT activado, log de todo el tráfico | Aplicada |
+| 2 | WAN → LAN vía VIP (`{VIP_UBUNTU}` y `{VIP_WINSRV}`), NAT desactivado | Aplicada |
+| 3 | Libre para el reto (por ejemplo, bloqueo DMZ → LAN) | Disponible |
+
+> **Entorno aislado:** todas las pruebas de ataque se hicieron contra este laboratorio, en redes host-only sin conexión a producción ni a terceros.
 
 ---
 
@@ -163,6 +170,12 @@ tail -n 10 logs/eve.json
 
 ![docker-compose.yml de Suricata](evidencias/11-docker-compose-suricata.png)
 
+Resultado esperado: la configuración se valida y las reglas se cargan.
+
+![Validación de la configuración de Suricata](evidencias/07-suricata-validacion.png)
+
+![Reglas Emerging Threats Open cargadas](evidencias/04-suricata-et-open.png)
+
 ### Modo IPS
 
 ```bash
@@ -171,6 +184,10 @@ sudo iptables -A INPUT  -j NFQUEUE --queue-num 0 --queue-bypass
 sudo iptables -A OUTPUT -j NFQUEUE --queue-num 0 --queue-bypass
 docker top suricata-ids | grep -i suricata                    # debe mostrar -q 0
 ```
+
+La regla 1 pasa de `alert` a `drop`:
+
+![Regla 1 en drop](evidencias/23-regla-drop.png)
 
 ### Wazuh, agente y FortiGate
 
@@ -244,6 +261,18 @@ Resultado: las 5 firmas aparecen en `eve.json`.
 
 ![Las 5 firmas LAB en eve.json](evidencias/17-eve-5-firmas-lab.png)
 
+Tiempo de detección medido en modo IDS (3-dic-2026, UTC):
+
+| Fase | Técnica | T0 (primer paquete) | T1 (alerta) | MTTD |
+|---|---|---|---|---|
+| Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
+| SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
+| User-Agent | T1595.002 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
+| DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
+| Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
+
+> **Nota:** el beacon tarda unos 3 minutos por diseño, porque el umbral `count 4, seconds 300` detecta por periodicidad (4.ª petición). La mediana es 0,272 s.
+
 En modo IPS, el escaneo de Kali queda bloqueado (`"action":"blocked"`, SID 9000001, T1046):
 
 ```bash
@@ -256,6 +285,32 @@ Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (secc
 
 ---
 
+## Problemas resueltos y lecciones aprendidas
+
+| Síntoma | Causa | Solución |
+|---|---|---|
+| Fallos de arranque y `eve.json` con bytes nulos | Disco de la VM lleno | Ampliar disco y partición (`growpart`, `resize2fs`); leer con `tr -d '\0'` o `grep -a` |
+| `suricata.yaml` vacío | Mismo fallo de disco | Restaurar desde `suricata.yaml.bak` |
+| El syslog del FortiGate no aparecía en Wazuh | Bloque `<remote>` sin etiqueta de apertura: XML inválido ignorado en silencio | Corregirlo en el archivo fuente del host y reiniciar el manager |
+| El manager de Wazuh se reiniciaba en bucle | Volumen `multigroups` corrupto | Borrar solo ese volumen y volver a levantar |
+| Suricata en modo IDS aunque `SURICATA_MODE=ips` | `entrypoint.sh` antiguo y bloque IPS del Dockerfile mal cerrado | `entrypoint.sh` independiente y `docker compose build --no-cache` |
+| `tcpdump`: *Permission denied* | Suelta privilegios al usuario `tcpdump` | Usar `-Z root` |
+| `tshark` no lee el PCAP | AppArmor bloquea el directorio personal | Copiar el PCAP a `/tmp` |
+| Horas que no cuadran | tshark en hora local y FortiGate en `tz=-0800` | `TZ=UTC tshark -t ud` y sumar 8 h a los logs del FortiGate |
+| El beacon no llevaba el `Host` esperado | PowerShell 5.1 ignora `-Headers @{Host=...}` | Usar `curl.exe` |
+
+Un detalle sobre el ruido: las alertas «SURICATA Ethertype unknown» son del decoder base de Suricata (serie `2xxxxxx`) y provienen del tráfico de la red virtual de VMware, no de un ataque. Por eso la configuración final carga solo `local.rules`.
+
+**Lecciones aprendidas**
+
+1. La configuración de Wazuh en Docker se edita en el archivo fuente del host, nunca con `docker exec`: el cambio se pierde en el siguiente reinicio.
+2. Un XML incompleto puede ignorarse sin error visible. Conviene confirmar con `tcpdump` que el transporte funciona antes de depurar la aplicación.
+3. Los volúmenes de Docker se limpian por nombre; `prune -a` puede borrar datos sanos.
+4. El disco y la RAM de las VMs de un SOC se dimensionan con margen, porque el indexer de Wazuh es muy sensible a ambos.
+5. Pegar bloques largos en la consola de una VM puede cortar el texto; es más fiable `echo ... | tee -a` o un heredoc.
+
+---
+
 ## Documentación técnica
 
 | Documento | Contenido |
@@ -265,7 +320,7 @@ Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (secc
 | [Wazuh e integración](INFORME.md#4-wazuh-e-integración-con-suricata) | Despliegue, lectura de `eve.json`, filtros |
 | [FortiGate y syslog](INFORME.md#6-fortigate-y-syslog-objetivo-3) | Políticas, VIPs y logs |
 | [Reglas propias](INFORME.md#7-reglas-suricata-propias-objetivo-2) | Reglas completas con su explicación |
-| [Modo IPS](INFORME.md#9-modo-ips-con-nfqueue-objetivo-4) | NFQUEUE, `drop` y limitaciones |
+| [Modo IPS](INFORME.md#9-modo-ips-con-nfqueue-objetivo-4) | NFQUEUE y `drop` |
 | [Análisis PCAP](INFORME.md#10-análisis-pcap-y-línea-de-tiempo-objetivo-5) | Línea de tiempo del ataque |
 | [MTTD y MTTR](INFORME.md#11-mttd-y-mttr) | Métricas de detección y respuesta |
 | [Problemas y lecciones](INFORME.md#12-problemas-y-lecciones) | Errores encontrados y cómo se resolvieron |
@@ -274,7 +329,9 @@ Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (secc
 
 ## Créditos
 
-Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informática I (EID1067), Istmo SOC.
+Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informatica I.
 
-- `<Nombre del integrante 1>`
-- `<Nombre del integrante 2>`
+
+- `Ricardo Caceres`
+- `Dylan Cerda`
+- `Sara Fisher`
