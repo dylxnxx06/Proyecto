@@ -294,5 +294,6 @@ Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (secc
 
 Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informática I (EID1067), Istmo SOC.
 
-- `<Nombre del integrante 1>`
-- `<Nombre del integrante 2>`
+- Dylan Cerda
+- Ricardo Caceres
+- Sara Fisher
