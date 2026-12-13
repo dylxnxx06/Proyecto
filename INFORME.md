@@ -11,7 +11,7 @@
 
 ## Resumen
 
-Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. Quedan pendientes las métricas MTTR en IPS y la protección de WIN-SRV22 [1][2][3][4].
+Este informe documenta el despliegue de un sistema de detección y bloqueo de intrusiones para la naviera Atlántico Logistics (Colón). Combina **Suricata 8.0.3** en Docker (modo IDS e IPS), **Wazuh 4.9.0** como SIEM y un **FortiGate** como perímetro, y valida el conjunto con un ataque simulado desde Kali Linux. Las cinco reglas propias generaron alerta, y en modo IPS el escaneo de puertos quedó bloqueado. El MTTD se midió en modo IDS para las cinco fases; el MTTD/MTTR en modo IPS y la protección de WIN-SRV22 quedan como trabajo futuro [1][2][3][4].
 
 ## 1. Contexto y objetivos
 
@@ -27,11 +27,13 @@ Una naviera de la Zona Libre de Colón nota que el ancho de banda sube cada noch
 
 | # | Estado |
 |---|---|
-| 1 | Cumplido: 69 602 reglas ET Open cargadas, `eve.json` leído por Wazuh |
+| 1 | Cumplido: ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh. En la configuración final solo se carga `local.rules` |
 | 2 | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Parcial: el syslog del FortiGate llega a Wazuh |
+| 3 | Parcial: el syslog del FortiGate llega a Wazuh; falta confirmar la sesión de Kali en Forward Traffic |
 | 4 | Parcial avanzado: IPS NFQUEUE activo, regla 1 en `drop`, bloqueos registrados |
-| 5 | Parcial: MTTD en modo IDS medido; MTTR en IPS pendiente |
+| 5 | Cumplido en modo IDS: línea de tiempo y MTTD de las 5 fases; MTTD/MTTR en IPS no medido |
+
+![Enunciado del reto](evidencias/27-enunciado-del-reto.png)
 
 ## 2. Arquitectura
 
@@ -104,6 +106,13 @@ sudo tail -n 10 ~/SOC/suricata-docker/logs/eve.json
 ![eve.json](evidencias/06-eve-json.png)
 ![Validación de la configuración](evidencias/07-suricata-validacion.png)
 
+Preparación del servidor: Docker y Docker Compose instalados y verificados.
+
+![Instalación de Docker](evidencias/01-instalacion-docker.png)
+![Versión de Compose, contenedores e interfaces](evidencias/02-docker-version-ip-link.png)
+
+> **Nota sobre ET Open:** las 69 602 reglas se descargaron y se cargaron correctamente (captura 04). En la configuración final solo se carga `local.rules`: se comentó `suricata.rules` para eliminar el ruido de alertas genéricas como «SURICATA Ethertype unknown». Para reactivarlo se añade `suricata.rules` a `rule-files` y se valida con `suricata -T`.
+
 ## 4. Wazuh e integración con Suricata
 
 ```bash
@@ -147,6 +156,10 @@ full_log: *devname*
 
 ![Alertas de Suricata y eventos de WIN-SRV22 en Wazuh](evidencias/09-wazuh-threat-hunting.png)
 
+La alerta «SURICATA Ethertype unknown» es del decoder base y se filtra para ver solo las reglas propias:
+
+![Alertas Ethertype unknown en Threat Hunting](evidencias/25-wazuh-ethertype-unknown.png)
+
 ## 5. Agente Wazuh en WIN-SRV22
 
 ```powershell
@@ -165,6 +178,10 @@ docker exec single-node-wazuh.manager-1 /var/ossec/bin/agent_control -l   # WIN-
 ```
 
 ![Descarga del agente Wazuh 4.9.0](evidencias/08-agente-wazuh-descarga.png)
+
+El agente reporta eventos de Windows (T1078 y T1531) desde el primer momento:
+
+![Eventos de WIN-SRV22 en Wazuh](evidencias/24-wazuh-eventos-win-srv22.png)
 
 ## 6. FortiGate y syslog (objetivo 3)
 
@@ -228,7 +245,7 @@ end
 sudo tcpdump -i ens37 -n -A udp port 514 -c 5
 ```
 
-![Syslog UDP 514 capturado con tcpdump](evidencias/10-syslog-fortigate.png)
+![Syslog UDP 514 capturado con tcpdump (captura parcial)](evidencias/10-syslog-fortigate.png)
 
 **Causa raíz:** el bloque `<remote>` no tenía la etiqueta de apertura (XML inválido, ignorado en silencio). Versión correcta en `wazuh_manager.conf`:
 
@@ -260,7 +277,7 @@ Archivo `rules/local.rules`:
 | 2 | LAB LATERAL Ráfaga de conexiones SMB | T1021.002 | 9000002 |
 | 3 | LAB C2 Beacon HTTP periódico | T1071.001 | 9000003 |
 | 4 | LAB C2 Consulta DNS sospechosa | T1071.004 | 9000004 |
-| 5 | LAB RECON User-Agent de herramienta ofensiva | T1595 | 9000005 |
+| 5 | LAB RECON User-Agent de herramienta ofensiva | T1595.002 | 9000005 |
 
 ```
 drop tcp any any -> $HOME_NET any (msg:"LAB RECON Escaneo de puertos SYN"; flow:stateless; flags:S; threshold:type both, track by_src, count 25, seconds 10; classtype:network-scan; sid:9000001; rev:3; metadata:mitre_tactic_id TA0043, mitre_technique_id T1046;)
@@ -296,7 +313,7 @@ smbclient -L //<VIP_WINSRV> -N
 curl -A "sqlmap/1.5" http://<VIP_UBUNTU>:8080/                 # regla 5
 ```
 
-![Nmap desde Kali con marca de tiempo](evidencias/20-kali-nmap.png)
+Resultado esperado: alerta «LAB RECON Escaneo de puertos SYN» (SID 9000001) en `eve.json`; en modo IPS, con `"action":"blocked"`. Para la regla 5, alerta «LAB RECON User-Agent de herramienta ofensiva».
 
 **WIN-SRV22 (PowerShell):**
 
@@ -312,8 +329,7 @@ while ($true) {
 }
 ```
 
-![Prueba DNS](evidencias/15-prueba-dns.png)
-![Beacon cada 60 s](evidencias/16-prueba-beacon.png)
+Resultado esperado: la regla 4 (DNS) alerta con la primera consulta, aunque no haya respuesta. La regla 3 (beacon) alerta a la 4.ª petición, unos 180 s después de la primera, por su umbral `count 4, seconds 300`.
 
 **Resultado: las cinco firmas alertaron en `eve.json`.**
 
@@ -367,6 +383,10 @@ tr -d '\0' < logs/eve.json | grep -a '"action":"blocked"' | tail -n 3
 
 ![Alertas blocked en eve.json](evidencias/21-eve-blocked.png)
 
+Detalle de hora, IP de origen y puerto de destino de cada bloqueo:
+
+![Detalle de los bloqueos](evidencias/26-eve-blocked-detalle.png)
+
 **Limitaciones:**
 
 - La Ubuntu no es gateway: el `drop` protege el tráfico dirigido a ella, no a WIN-SRV22. Proteger al Windows exige bloquear en el FortiGate o poner la Ubuntu en línea con un bridge.
@@ -400,8 +420,7 @@ tshark -r /tmp/incidente.pcap -q -z conv,ip
 
 El escaneo tiene puerto de origen fijo (48032), `Win=1024` y puertos destino aleatorios: firma típica de `nmap -sS`. En modo IDS la Ubuntu responde `[RST, ACK]` a los puertos cerrados.
 
-![Escaneo SYN en Wireshark](evidencias/19-wireshark-escaneo-syn.png)
-![SYN de Kali y RST de la Ubuntu](evidencias/18-wireshark-rst.png)
+Para reproducirlo en Wireshark, aplica los filtros de la tabla anterior al PCAP copiado a `/tmp`. Debe verse el primer SYN a las 10:12:18.299541 y el último a las 10:12:24.743312 (≈ 6,44 s), y, en modo IDS, los `[RST, ACK]` de la Ubuntu hacia Kali.
 
 **Línea de tiempo (3-dic-2026, UTC):**
 
@@ -436,7 +455,7 @@ Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGa
 |---|---|---|---|---|
 | Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
 | SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
-| User-Agent | T1595 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
+| User-Agent | T1595.002 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
 | DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
 | Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
 
@@ -444,7 +463,7 @@ Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGa
 - El beacon tarda ~3 min por diseño: el umbral `count 4, seconds 300` detecta por periodicidad (compromiso entre rapidez y falsos positivos).
 - El MTTD de DNS es casi cero porque tcpdump y Suricata ven el mismo paquete.
 - Cada valor es una medición única.
-- **MTTR en modo IPS:** pendiente; con `drop` en línea se espera ≈ 0 s.
+- **MTTR en modo IPS:** no medido en esta entrega; con `drop` en línea se espera ≈ 0 s, pero debe medirse con una captura `ips.pcap`.
 
 ---
 
@@ -477,11 +496,23 @@ grep -E '"signature_id":900000[1-5]' logs/eve.json | tail -n 10
 - **Zonas horarias:** Suricata en UTC, tshark del host en -0500, FortiGate en -0800.
 - **tcpdump en modo IPS** captura antes de NFQUEUE: los SYN bloqueados siguen apareciendo; la prueba del bloqueo es la ausencia de `[RST, ACK]` de la Ubuntu.
 
-## 13. Pendientes
+## 13. Limitaciones y trabajo futuro
 
-- [ ] Medir MTTD/MTTR en modo IPS (idealmente 3 rondas)
-- [ ] Respuesta activa de Wazuh o bloqueo de Kali en el FortiGate (proteger WIN-SRV22)
-- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo de `ens37` (servicio systemd)
+**Limitaciones conocidas**
+
+- El IPS protege el tráfico dirigido a la Ubuntu, no a WIN-SRV22, porque la Ubuntu no es el gateway.
+- Con `-q 0`, las reglas 2 a 5 alertan solo en modo IDS.
+- La configuración final carga solo `local.rules`; ET Open está desactivado para reducir el ruido.
+- Las reglas de `iptables` y el modo promiscuo de `ens37` no persisten tras reiniciar.
+- Los MTTD son mediciones únicas: una ronda por fase, sin repeticiones.
+- El contenedor no declara la capability `NET_BROADCAST` (el bloqueo funciona sin ella).
+
+**Trabajo futuro**
+
+- [ ] Medir MTTD y MTTR en modo IPS con `ips.pcap` (idealmente 3 rondas)
+- [ ] Proteger WIN-SRV22: bloqueo de Kali en el FortiGate o respuesta activa de Wazuh en el agente de Windows
+- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo (servicio systemd)
+- [ ] Confirmar en Wazuh las 5 alertas LAB y la sesión de Kali en los logs del FortiGate
 - [ ] Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico
 
 ## 14. Estructura del repositorio
