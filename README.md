@@ -1,33 +1,109 @@
-# Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)
+# Detección y bloqueo de intrusiones con Suricata, Wazuh y FortiGate
 
-**Proyecto:** Istmo SOC – Técnicas de Seguridad Informática I (EID1067)
-**Especialidad:** Red (Suricata IDS/IPS + FortiGate) · **NIST CSF 2.0:** Detectar, Responder
-**Stack:** FortiGate-VM64 (FortiOS 8.0.1) · Suricata 8.0.3 · Wazuh 4.9.0 (ambos en Docker) · WIN-SRV22 · Kali Linux
+![Suricata](https://img.shields.io/badge/Suricata-8.0.3-orange?style=for-the-badge)
+![Wazuh](https://img.shields.io/badge/Wazuh-4.9.0-blue?style=for-the-badge)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![MITRE](https://img.shields.io/badge/MITRE-ATT%26CK-red?style=for-the-badge)
+![Modo](https://img.shields.io/badge/modo-IDS%20%7C%20IPS-green?style=for-the-badge)
 
-> Horas en UTC. Sustituye `<VIP_UBUNTU>`, `<VIP_WINSRV>` e `<IP_KALI>` por las IP vigentes del segmento WAN (192.168.198.0/24).
-> Requisitos previos en UBU-SOC: Docker, `vm.max_map_count=262144` y `ens37` en modo promiscuo.
+> Detecta las tres etapas de una intrusión (reconocimiento, movimiento lateral y comando y control) y bloquea automáticamente el reconocimiento.
 
-## 1. Contexto y objetivos
+**Suricata** corre en Docker en modo **IDS o IPS**, **Wazuh** correlaciona sus alertas con los logs del **FortiGate**, y cada regla propia está mapeada a una técnica de **MITRE ATT&CK**.
 
-Una naviera de la Zona Libre de Colón nota que el ancho de banda sube cada noche a las 3:00 a.m. El firewall dejó pasar al atacante y TI no ve lo que ocurre dentro de la red.
+Proyecto del *Reto 3 – Tráfico fantasma | Atlántico Logistics (Colón)*, Istmo SOC – Técnicas de Seguridad Informática I (EID1067). NIST CSF 2.0: Detectar y Responder.
 
-**Reto:** detectar las tres etapas de una intrusión (reconocimiento, movimiento lateral y C2) y bloquear al menos una automáticamente.
+---
 
-1. Suricata con Emerging Threats Open sobre la LAN y `eve.json` hacia Wazuh.
-2. Al menos 5 reglas Suricata propias.
-3. Correlacionar en Wazuh alertas de Suricata con logs del FortiGate.
-4. Bloqueo automático o modo IPS en línea.
-5. Analizar un PCAP y reconstruir la línea de tiempo (MTTD/MTTR).
+## Tabla de contenidos
 
-| # | Estado |
+1. [Características clave](#características-clave)
+2. [Stack](#stack)
+3. [Estado de los objetivos](#estado-de-los-objetivos)
+4. [Reglas implementadas](#reglas-implementadas)
+5. [Cómo funciona](#cómo-funciona)
+6. [Levantar el proyecto en local](#levantar-el-proyecto-en-local)
+7. [Esquema de alerta (eve.json)](#esquema-de-alerta-evejson)
+8. [Estructura del repositorio](#estructura-del-repositorio)
+9. [Pruebas de validación](#pruebas-de-validación)
+10. [Documentación técnica](#documentación-técnica)
+11. [Créditos](#créditos)
+
+---
+
+## Características clave
+
+- 🛡️ **Detección:** 5 reglas propias con MITRE ATT&CK y soporte para Emerging Threats Open (69 602 reglas descargadas y probadas).
+- 🚫 **Bloqueo:** modo IPS con NFQUEUE; la regla de escaneo SYN descarta paquetes (`drop`).
+- 🔗 **Correlación:** Wazuh une las alertas de Suricata, el syslog del FortiGate y los eventos de WIN-SRV22.
+- 🎯 **Estándar:** cada regla indica su táctica y técnica de MITRE ATT&CK.
+- 🐳 **Portable:** configuración, reglas y logs en volúmenes de Docker; se edita desde el host sin reconstruir la imagen.
+- 📊 **Visibilidad:** alertas en `eve.json` y panel de Threat Hunting en Wazuh.
+
+---
+
+## Stack
+
+| Capa | Tecnología |
 |---|---|
-| 1 | Cumplido: 69 602 reglas ET Open cargadas, `eve.json` leído por Wazuh |
-| 2 | **Cumplido**: las 5 firmas generaron alerta |
-| 3 | Parcial: el syslog del FortiGate llega a Wazuh |
-| 4 | Parcial avanzado: IPS NFQUEUE activo, regla 1 en `drop`, bloqueos registrados |
-| 5 | Parcial: MTTD en modo IDS medido; MTTR en IPS pendiente |
+| Detección / prevención | Suricata 8.0.3 (IDS con `-i`, IPS con NFQUEUE `-q`) |
+| Reglas | Emerging Threats Open (`suricata-update`) + `rules/local.rules` propias |
+| Contenedores | Docker + Docker Compose v2 (`network_mode: host`) |
+| Imagen base | Ubuntu 26.04 → `local/suricata:ubuntu2604` |
+| SIEM | Wazuh 4.9.0 (single-node, en Docker) |
+| Perímetro | FortiGate-VM64 · FortiOS 8.0.1 (VIPs, política WAN→LAN, syslog) |
+| Endpoint | WIN-SRV22 con agente Wazuh 4.9.0 |
+| Atacante simulado | Kali Linux (Nmap, smbclient, curl) |
+| Bloqueo en línea | `iptables` + NFQUEUE |
 
-## 2. Arquitectura
+---
+
+## Estado de los objetivos
+
+| # | Objetivo | Estado |
+|---|---|---|
+| 1 | Suricata con ET Open sobre la LAN y `eve.json` hacia Wazuh | **Cumplido**: ET Open cargado (69 602 reglas) y `eve.json` leído por Wazuh. En la configuración final solo se carga `local.rules` para reducir el ruido |
+| 2 | Al menos 5 reglas Suricata propias | **Cumplido**: las 5 firmas generaron alerta |
+| 3 | Correlacionar alertas de Suricata con logs del FortiGate | Parcial: el syslog del FortiGate llega al dashboard de Wazuh; falta confirmar la sesión de Kali en *Forward Traffic* |
+| 4 | Bloqueo automático o modo IPS en línea | Parcial avanzado: IPS activo y bloqueos registrados |
+| 5 | Análisis de PCAP y métricas MTTD/MTTR | **Cumplido en modo IDS**: línea de tiempo y MTTD de las 5 fases. MTTD/MTTR en IPS no medido |
+
+### Limitaciones conocidas
+
+- ET Open se descargó y se cargó, pero la configuración final usa solo `local.rules`. Para reactivarlo: añadir `suricata.rules` a `rule-files` en `suricata.yaml` y validar con `suricata -T`.
+- El modo IPS protege el tráfico dirigido a la Ubuntu, no a WIN-SRV22.
+- Las reglas 2 a 5 alertan solo en modo IDS (con `-q 0` Suricata deja de capturar por `ens37`).
+- Las reglas de `iptables` y el modo promiscuo de `ens37` no persisten tras reiniciar.
+- Los MTTD son mediciones únicas (una ronda por fase).
+
+### Trabajo futuro
+
+- Medir MTTD y MTTR en modo IPS con una captura `ips.pcap` (idealmente 3 rondas).
+- Proteger WIN-SRV22: bloquear la IP de Kali en el FortiGate o usar respuesta activa de Wazuh en el agente de Windows.
+- Persistir `iptables` (`netfilter-persistent`) y el modo promiscuo (servicio systemd).
+- Confirmar en Wazuh las 5 alertas LAB y la sesión de Kali en los logs del FortiGate.
+- Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico.
+
+---
+
+## Reglas implementadas
+
+Archivo `rules/local.rules`, con SID desde `9000001`.
+
+| # | Mensaje | Etapa | MITRE | SID | Acción |
+|---|---|---|---|---|---|
+| 1 | LAB RECON Escaneo de puertos SYN | Reconocimiento | T1046 | 9000001 | `drop` (IPS) |
+| 2 | LAB LATERAL Ráfaga de conexiones SMB | Movimiento lateral | T1021.002 | 9000002 | `alert` |
+| 3 | LAB C2 Beacon HTTP periódico | Comando y control | T1071.001 | 9000003 | `alert` |
+| 4 | LAB C2 Consulta DNS sospechosa | Comando y control | T1071.004 | 9000004 | `alert` |
+| 5 | LAB RECON User-Agent de herramienta ofensiva | Reconocimiento | T1595.002 | 9000005 | `alert` |
+
+![local.rules](evidencias/14-local-rules.png)
+
+> **Nota:** las reglas 3 y 4 vigilan el dominio ficticio `atlantico-fantasma.test`. Cámbialo por los dominios que quieras monitorear y ajusta los `threshold` al tráfico normal de tu red.
+
+---
+
+## Cómo funciona
 
 ```mermaid
 flowchart LR
@@ -38,47 +114,47 @@ flowchart LR
     F -. syslog UDP 514 .-> U
 ```
 
-| VM | Rol | IP |
-|---|---|---|
-| Kali Linux | Atacante externo | WAN 192.168.198.0/24 |
-| FortiGate-VM64 (licencia de evaluación) | Perímetro, VIPs, logs | port2 192.168.10.1 · port3 192.168.20.1 (DMZ reservada) |
-| UBU-SOC | Suricata (`network_mode: host`) + Wazuh | 192.168.10.10 (`ens37`) |
-| WIN-SRV22 | Víctima con agente Wazuh | 192.168.10.20 |
+**Tres responsabilidades separadas:**
 
-- Con `nat disable` en la política WAN→LAN, Suricata ve la **IP real de Kali**. El VIP de la Ubuntu se traduce a `192.168.10.10`, por eso en el PCAP aparece esa IP aunque Kali haya atacado el VIP.
-- La licencia de evaluación limita a 3 políticas: se usó una sola con ambos VIP como destino.
-- Redes host-only aisladas: ningún ataque sale hacia terceros.
+1. **Detectar:** Suricata analiza el tráfico con ET Open y `local.rules` y escribe las alertas en `logs/eve.json`.
+2. **Correlacionar:** Wazuh lee `eve.json`, recibe el syslog del FortiGate y los eventos del agente en WIN-SRV22.
+3. **Responder:** con `SURICATA_MODE=ips`, Suricata arranca con `-q 0` y las reglas `drop` descartan los paquetes desviados a NFQUEUE.
+
+Con `nat disable` en la política WAN→LAN, Suricata ve la **IP real del atacante**.
+
+![Suricata en modo IPS con NFQUEUE](evidencias/22-ips-nfqueue-activo.png)
+
+> **Limitaciones del modo IPS:**
+>
+> - El servidor no es gateway: el `drop` protege el tráfico dirigido a él, no a WIN-SRV22.
+> - Con `-q 0`, las reglas 2 a 5 alertan solo en modo IDS.
+> - Los primeros paquetes hasta cumplir el `threshold` sí pasan.
+> - Las reglas de `iptables` no persisten tras reiniciar.
 
 ---
 
-## 3. Suricata en Docker (objetivo 1)
+## Levantar el proyecto en local
 
-Imagen propia `local/suricata:ubuntu2604` (Suricata 8.0.3 sobre Ubuntu 26.04), construida con el `Dockerfile` y el `entrypoint.sh` del repositorio.
+### Prerrequisitos
 
-```yaml
-# docker-compose.yml
-services:
-  suricata:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: local/suricata:ubuntu2604
-    container_name: suricata-ids
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      SURICATA_IFACE: ens37
-    cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
-    volumes:
-      - ./config:/etc/suricata
-      - ./rules:/var/lib/suricata
-      - ./logs:/var/log/suricata
-```
+- Ubuntu con Docker y Docker Compose v2
+- `vm.max_map_count=262144` (lo exige el indexador de Wazuh)
+- Interfaz de captura (`ens37` en el laboratorio) en modo promiscuo
+- `iptables` en el host (solo para modo IPS)
 
-![docker-compose.yml de Suricata](evidencias/11-docker-compose-suricata.png)
+### Variables de entorno (`docker-compose.yml`)
+
+| Variable | Qué hace | Ejemplo |
+|---|---|---|
+| `SURICATA_IFACE` | Interfaz que Suricata analiza en modo IDS | `ens37` |
+| `SURICATA_MODE` | `ips` activa NFQUEUE; otro valor arranca en IDS | `ips` |
+| `SURICATA_NFQ` | Cola NFQUEUE (por defecto `0`) | `0` |
+
+### Suricata
 
 ```bash
-cd ~/SOC/suricata-docker
+git clone https://github.com/dylxnxx06/Proyecto.git
+cd Proyecto
 docker compose up -d --build
 docker logs -f suricata-ids
 
@@ -86,274 +162,107 @@ docker logs -f suricata-ids
 docker exec suricata-ids suricata-update
 docker exec suricata-ids suricatasc -c reload-rules
 
-# Validar configuración tras cualquier cambio
+# Validar antes de cada reinicio
 docker exec suricata-ids suricata -T -c /etc/suricata/suricata.yaml
-docker restart suricata-ids
-sudo tail -n 10 ~/SOC/suricata-docker/logs/eve.json
+tail -n 10 logs/eve.json
 ```
 
-![Build de Suricata](evidencias/03-suricata-build.png)
-![ET Open: 69 602 reglas cargadas, 53 625 habilitadas](evidencias/04-suricata-et-open.png)
-![Archivos de config, rules y logs](evidencias/05-suricata-archivos.png)
-![eve.json](evidencias/06-eve-json.png)
-![Validación de la configuración](evidencias/07-suricata-validacion.png)
+![docker-compose.yml de Suricata](evidencias/11-docker-compose-suricata.png)
 
-## 4. Wazuh e integración con Suricata
+### Modo IPS
 
 ```bash
-cd ~/SOC/wazuh-manager/repo/single-node
-docker compose -f generate-indexer-certs.yml run --rm generator   # certificados locales, no se publican
-docker compose up -d
-docker compose ps
-docker exec single-node-wazuh.manager-1 /var/ossec/bin/wazuh-control status
+sudo iptables -I INPUT 1 -p tcp --dport 22 -j ACCEPT          # no perder SSH
+sudo iptables -A INPUT  -j NFQUEUE --queue-num 0 --queue-bypass
+sudo iptables -A OUTPUT -j NFQUEUE --queue-num 0 --queue-bypass
+docker top suricata-ids | grep -i suricata                    # debe mostrar -q 0
 ```
 
-Dashboard en `https://localhost`. Puertos del manager: 1514-1515/tcp (agentes), 514/udp (syslog del FortiGate), 55000/tcp (API).
+### Wazuh, agente y FortiGate
 
-`eve.json` se monta como solo lectura en el manager (`docker-compose.yml` de Wazuh):
-
-```yaml
-- /home/ubuntu-soc/SOC/suricata-docker/logs:/var/log/suricata:ro
-```
-
-Y se lee con este bloque en `config/wazuh_cluster/wazuh_manager.conf` (archivo **fuente del host**, nunca con `docker exec`, porque se vuelve a montar en cada reinicio):
-
-```xml
-<localfile>
-  <log_format>json</log_format>
-  <location>/var/log/suricata/eve.json</location>
-</localfile>
-```
-
-```bash
-docker compose restart wazuh.manager
-docker exec single-node-wazuh.manager-1 ls -la /var/log/suricata/
-docker exec single-node-wazuh.manager-1 grep -n "eve.json" /var/ossec/etc/ossec.conf
-```
-
-Filtros útiles en Threat Hunting:
-
-```
-NOT data.alert.signature: "SURICATA Ethertype unknown"
-data.alert.signature: LAB*
-full_log: *devname*
-```
-
-![Alertas de Suricata y eventos de WIN-SRV22 en Wazuh](evidencias/09-wazuh-threat-hunting.png)
-
-## 5. Agente Wazuh en WIN-SRV22
-
-```powershell
-New-NetIPAddress -InterfaceAlias "Ethernet0" -IPAddress 192.168.10.20 -PrefixLength 24 -DefaultGateway 192.168.10.1
-Test-NetConnection 192.168.10.10 -Port 1514
-Test-NetConnection 192.168.10.10 -Port 1515
-
-$v = "4.9.0"
-Invoke-WebRequest -Uri "https://packages.wazuh.com/4.x/windows/wazuh-agent-$v-1.msi" -OutFile "$env:TEMP\wazuh-agent.msi"
-msiexec.exe /i "$env:TEMP\wazuh-agent.msi" /q WAZUH_MANAGER="192.168.10.10" WAZUH_AGENT_NAME="WIN-SRV22"
-NET START WazuhSvc
-```
-
-```bash
-docker exec single-node-wazuh.manager-1 /var/ossec/bin/agent_control -l   # WIN-SRV22 Active
-```
-
-![Descarga del agente Wazuh 4.9.0](evidencias/08-agente-wazuh-descarga.png)
-
-## 6. FortiGate y syslog (objetivo 3)
-
-```
-config firewall policy
-  edit 1
-    set name "LAN-a-WAN"
-    set srcintf "port2"
-    set dstintf "port1"
-    set srcaddr "all"
-    set dstaddr "all"
-    set action accept
-    set schedule "always"
-    set service "ALL"
-    set nat enable
-    set logtraffic all
-  next
-end
-
-config firewall vip
-  edit "VIP_UBUNTU_SOC"
-    set extintf "port1"
-    set extip <VIP_UBUNTU>
-    set mappedip "192.168.10.10"
-  next
-  edit "VIP_WINSRV"
-    set extintf "port1"
-    set extip <VIP_WINSRV>
-    set mappedip "192.168.10.20"
-  next
-end
-
-config firewall policy
-  edit 2
-    set name "WAN-a-LAN-VIP"
-    set srcintf "port1"
-    set dstintf "port2"
-    set srcaddr "all"
-    set dstaddr "VIP_UBUNTU_SOC" "VIP_WINSRV"
-    set action accept
-    set schedule "always"
-    set service "ALL"
-    set nat disable
-    set logtraffic all
-  next
-end
-
-config log syslogd setting
-  set status enable
-  set server "192.168.10.10"
-  set mode udp
-  set port 514
-  set interface-select-method specify
-  set interface "port2"
-end
-```
-
-**Diagnóstico:** el paquete sí llegaba a la red, el fallo estaba en Wazuh.
-
-```bash
-sudo tcpdump -i ens37 -n -A udp port 514 -c 5
-```
-
-![Syslog UDP 514 capturado con tcpdump](evidencias/10-syslog-fortigate.png)
-
-**Causa raíz:** el bloque `<remote>` no tenía la etiqueta de apertura (XML inválido, ignorado en silencio). Versión correcta en `wazuh_manager.conf`:
-
-```xml
-<remote>
-  <connection>syslog</connection>
-  <port>514</port>
-  <protocol>udp</protocol>
-  <allowed-ips>192.168.10.0/24</allowed-ips>
-</remote>
-```
-
-```bash
-docker compose restart wazuh.manager
-docker exec single-node-wazuh.manager-1 grep -A5 "connection>syslog" /var/ossec/etc/ossec.conf
-```
+La instalación de Wazuh, el agente de Windows y la configuración del FortiGate están paso a paso en [`INFORME.md`](INFORME.md) (secciones 4, 5 y 6).
 
 ---
 
-## 7. Reglas Suricata propias (objetivo 2)
+## Esquema de alerta (eve.json)
 
-Archivo `rules/local.rules`:
+Cada detección se guarda en `logs/eve.json` como un evento JSON. Este es el formato de un bloqueo real del escaneo de Kali en modo IPS (campos principales):
 
-![local.rules](evidencias/14-local-rules.png)
-
-| # | Mensaje | MITRE | SID |
-|---|---|---|---|
-| 1 | LAB RECON Escaneo de puertos SYN | T1046 | 9000001 |
-| 2 | LAB LATERAL Ráfaga de conexiones SMB | T1021.002 | 9000002 |
-| 3 | LAB C2 Beacon HTTP periódico | T1071.001 | 9000003 |
-| 4 | LAB C2 Consulta DNS sospechosa | T1071.004 | 9000004 |
-| 5 | LAB RECON User-Agent de herramienta ofensiva | T1595 | 9000005 |
-
-```
-drop tcp any any -> $HOME_NET any (msg:"LAB RECON Escaneo de puertos SYN"; flow:stateless; flags:S; threshold:type both, track by_src, count 25, seconds 10; classtype:network-scan; sid:9000001; rev:3; metadata:mitre_tactic_id TA0043, mitre_technique_id T1046;)
-
-alert tcp any any -> $HOME_NET 445 (msg:"LAB LATERAL Rafaga de conexiones SMB"; flow:stateless,to_server; flags:S; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:9000002; rev:2; metadata:mitre_tactic_id TA0008, mitre_technique_id T1021.002;)
-
-alert http $HOME_NET any -> any any (msg:"LAB C2 Beacon HTTP periodico"; flow:established,to_server; http.host; content:"atlantico-fantasma.test"; nocase; threshold:type both, track by_src, count 4, seconds 300; classtype:trojan-activity; sid:9000003; rev:3; metadata:mitre_tactic_id TA0011, mitre_technique_id T1071.001;)
-
-alert dns $HOME_NET any -> any any (msg:"LAB C2 Consulta DNS sospechosa"; dns.query; content:"atlantico-fantasma.test"; nocase; classtype:bad-unknown; sid:9000004; rev:2; metadata:mitre_tactic_id TA0011, mitre_technique_id T1071.004;)
-
-alert http any any -> $HOME_NET any (msg:"LAB RECON User-Agent de herramienta ofensiva"; flow:established,to_server; http.user_agent; pcre:"/(nmap scripting engine|sqlmap|nikto|masscan|gobuster|dirbuster|wpscan|hydra)/i"; classtype:attempted-recon; sid:9000005; rev:2; metadata:mitre_tactic_id TA0043, mitre_technique_id T1595.002;)
-```
-
-> La regla 1 se muestra ya en `drop` (sección 9). El archivo `rules/local.rules` del repositorio es la versión vigente; verifica los umbrales con `grep -a 'sid:900000[12]' rules/local.rules`.
-
-```bash
-grep -c "^alert\|^drop" ~/SOC/suricata-docker/rules/local.rules      # 5
-docker exec suricata-ids suricata -T -c /etc/suricata/suricata.yaml  # successfully loaded
-```
-
-## 8. Pruebas de validación
-
-Contra los VIP del FortiGate, nunca contra su IP de administración. Las reglas 3 y 4 son tráfico saliente, por eso se generan desde WIN-SRV22.
-
-**Kali:**
-
-```bash
-date -u                                                        # T0
-sudo nmap -sS -Pn -p 1-1000 <VIP_UBUNTU>                       # regla 1
-for i in $(seq 1 40); do nc -zvn -w1 <VIP_WINSRV> 445; done    # regla 2
-sudo nmap -p 445 <VIP_WINSRV>
-smbclient -L //<VIP_WINSRV> -N
-curl -A "sqlmap/1.5" http://<VIP_UBUNTU>:8080/                 # regla 5
-```
-
-![Nmap desde Kali con marca de tiempo](evidencias/20-kali-nmap.png)
-
-**WIN-SRV22 (PowerShell):**
-
-```powershell
-# Regla 4: la regla evalúa la consulta, no la respuesta; que no haya respuesta es esperado
-1..10 | % { nslookup atlantico-fantasma.test 192.168.10.10; Start-Sleep 2 }
-
-# Regla 3: beacon cada 60 s (curl.exe garantiza el encabezado Host)
-while ($true) {
-  Write-Host (Get-Date).ToUniversalTime().ToString("HH:mm:ss") "beacon"
-  curl.exe -s -H "Host: atlantico-fantasma.test" http://<IP_KALI>/ | Out-Null
-  Start-Sleep 60
+```json
+{
+  "timestamp": "2026-12-03T13:26:16.069960+0000",
+  "event_type": "alert",
+  "src_ip": "192.168.198.154",
+  "src_port": 62022,
+  "dest_ip": "192.168.10.10",
+  "dest_port": 601,
+  "proto": "TCP",
+  "alert": {
+    "action": "blocked",
+    "gid": 1,
+    "signature_id": 9000001,
+    "rev": 3,
+    "signature": "LAB RECON Escaneo de puertos SYN",
+    "category": "Detection of a Network Scan",
+    "severity": 3,
+    "metadata": {
+      "mitre_tactic_id": ["TA0043"],
+      "mitre_technique_id": ["T1046"]
+    }
+  },
+  "direction": "to_server"
 }
 ```
 
-![Prueba DNS](evidencias/15-prueba-dns.png)
-![Beacon cada 60 s](evidencias/16-prueba-beacon.png)
+---
 
-**Resultado: las cinco firmas alertaron en `eve.json`.**
+## Estructura del repositorio
 
-```bash
-grep -ao '"signature":"LAB[^"]*"' ~/SOC/suricata-docker/logs/eve.json | sort | uniq -c
+```text
+Proyecto/
+├── README.md             ← esta guía
+├── INFORME.md            ← informe técnico completo del reto
+├── Dockerfile            ← imagen local/suricata:ubuntu2604
+├── docker-compose.yml    ← servicio suricata-ids
+├── entrypoint.sh         ← modo IDS (-i) o IPS (-q) según SURICATA_MODE
+├── config/               ← suricata.yaml y configuración
+├── rules/                ← local.rules (reglas propias)
+└── evidencias/           ← capturas del informe
 ```
 
-![Las 5 firmas LAB en eve.json](evidencias/17-eve-5-firmas-lab.png)
-
-| Regla | Origen → destino | Resultado |
-|---|---|---|
-| 1 SYN | Kali → Ubuntu | Alerta (en IPS: `blocked`) |
-| 2 SMB | Kali → WIN-SRV22 | Alerta; 42 SYN al 445 en el PCAP |
-| 3 Beacon | WIN-SRV22 → Kali | Alerta a la 4.ª petición (~180 s) |
-| 4 DNS | WIN-SRV22 → Ubuntu | Alerta con la 1.ª consulta |
-| 5 User-Agent | Kali → Ubuntu | Alerta |
+Los logs, los certificados de Wazuh, `eve.json`, `suricata.rules` y los PCAP no se publican.
 
 ---
 
-## 9. Modo IPS con NFQUEUE (objetivo 4)
+## Pruebas de validación
 
-El compose ya definía `SURICATA_MODE=ips`, pero el proceso seguía en `-i ens37` (IDS) por un `entrypoint.sh` antiguo. Se corrigió: si `SURICATA_MODE=ips` arranca con `suricata -q ${SURICATA_NFQ:-0}`; si no, con `-i $IFACE`.
+Desde Kali, contra los VIP del FortiGate (nunca contra su IP de administración):
 
-```bash
-cd ~/SOC/suricata-docker
-docker compose build --no-cache suricata && docker compose up -d --force-recreate
-docker top suricata-ids | grep -i suricata          # debe mostrar -q 0
-docker logs suricata-ids 2>&1 | grep -i "modo IPS"
+| Prueba | Origen | Regla que debe saltar |
+|---|---|---|
+| `nmap -sS -Pn -p 1-1000 <VIP_UBUNTU>` | Kali | 1 (escaneo SYN) |
+| Ráfaga de `nc -zvn -w1 <VIP_WINSRV> 445` | Kali | 2 (SMB) |
+| Beacon HTTP cada 60 s al dominio ficticio | WIN-SRV22 | 3 (C2 HTTP) |
+| `nslookup atlantico-fantasma.test` | WIN-SRV22 | 4 (C2 DNS) |
+| `curl -A "sqlmap/1.5" http://<VIP_UBUNTU>:8080/` | Kali | 5 (User-Agent) |
 
-# Desvío a la cola 0 (--queue-bypass evita perder la red si el contenedor cae; SSH excluido)
-sudo iptables -I INPUT 1 -p tcp --dport 22 -j ACCEPT
-sudo iptables -A INPUT  -j NFQUEUE --queue-num 0 --queue-bypass
-sudo iptables -A OUTPUT -j NFQUEUE --queue-num 0 --queue-bypass
-sudo iptables -L -n -v | grep NFQUEUE
+Resultado: las 5 firmas aparecen en `eve.json`.
 
-# Regla 1: alert -> drop
-sed -i 's/^alert tcp any any -> \$HOME_NET any (msg:"LAB RECON Escaneo/drop tcp any any -> $HOME_NET any (msg:"LAB RECON Escaneo/' rules/local.rules
-grep -a "^drop" rules/local.rules | cut -c1-120
-docker exec suricata-ids suricata -T -c /etc/suricata/suricata.yaml -v
-docker compose restart suricata
-```
+![Las 5 firmas LAB en eve.json](evidencias/17-eve-5-firmas-lab.png)
 
-![Suricata con -q 0, NFQUEUE y log de modo IPS](evidencias/22-ips-nfqueue-activo.png)
-![Regla 1 en drop](evidencias/23-regla-drop.png)
+Tiempo de detección medido en modo IDS (3-dic-2026, UTC):
 
-**Evidencia de bloqueo:** alertas `"action":"blocked"` de Kali (`192.168.198.154`) hacia `192.168.10.10`, SID 9000001, T1046, 3-dic-2026 a las 13:26 UTC (puertos 601, 189 y 26).
+| Fase | Técnica | T0 (primer paquete) | T1 (alerta) | MTTD |
+|---|---|---|---|---|
+| Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
+| SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
+| User-Agent | T1595.002 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
+| DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
+| Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
+
+> **Nota:** el beacon tarda unos 3 minutos por diseño, porque el umbral `count 4, seconds 300` detecta por periodicidad (4.ª petición). La mediana es 0,272 s.
+
+En modo IPS, el escaneo de Kali queda bloqueado (`"action":"blocked"`, SID 9000001, T1046):
 
 ```bash
 tr -d '\0' < logs/eve.json | grep -a '"action":"blocked"' | tail -n 3
@@ -361,134 +270,30 @@ tr -d '\0' < logs/eve.json | grep -a '"action":"blocked"' | tail -n 3
 
 ![Alertas blocked en eve.json](evidencias/21-eve-blocked.png)
 
-**Limitaciones:**
-
-- La Ubuntu no es gateway: el `drop` protege el tráfico dirigido a ella, no a WIN-SRV22. Proteger al Windows exige bloquear en el FortiGate o poner la Ubuntu en línea con un bridge.
-- Con `-q 0` Suricata deja de capturar por `ens37`: las reglas 2 a 5 alertan solo en modo IDS.
-- Por el `threshold`, los primeros SYN hasta cumplir el conteo sí pasan.
-- Las reglas de `iptables` no persisten tras reiniciar.
-
-## 10. Análisis PCAP y línea de tiempo (objetivo 5)
-
-```bash
-# Captura en UBU-SOC antes del ataque (-Z root evita "Permission denied")
-sudo tcpdump -i ens37 -n -s 0 -Z root -w ~/SOC/pcap/incidente.pcap -C 100 -W 3 \
-  'host <IP_KALI> or host 192.168.10.20 or host 192.168.10.10'
-
-# AppArmor bloquea tshark en el home: copiar a /tmp; TZ=UTC fuerza hora UTC
-sudo chown ubuntu-soc:ubuntu-soc ~/SOC/pcap/incidente.pcap
-cp ~/SOC/pcap/incidente.pcap /tmp/incidente.pcap
-TZ=UTC tshark -r /tmp/incidente.pcap -t ud -Y 'ip.src==<IP_KALI> && tcp.flags.syn==1 && tcp.flags.ack==0' \
-  -T fields -e frame.time -e ip.src -e ip.dst | sed -n '1p;$p'
-tshark -r /tmp/incidente.pcap -q -z conv,ip
-```
-
-| Fase | Filtro Wireshark |
-|---|---|
-| Escaneo SYN | `ip.src==<IP_KALI> && tcp.flags.syn==1 && tcp.flags.ack==0` |
-| SMB | `ip.dst==192.168.10.20 && tcp.dstport==445 && tcp.flags.syn==1` |
-| DNS | `dns.qry.name contains "atlantico"` |
-| Beacon | `http.host contains "atlantico"` |
-| User-Agent | `http.user_agent contains "sqlmap"` |
-| Corte IPS | `ip.src==192.168.10.10 && tcp.flags.reset==1` |
-
-El escaneo tiene puerto de origen fijo (48032), `Win=1024` y puertos destino aleatorios: firma típica de `nmap -sS`. En modo IDS la Ubuntu responde `[RST, ACK]` a los puertos cerrados.
-
-![Escaneo SYN en Wireshark](evidencias/19-wireshark-escaneo-syn.png)
-![SYN de Kali y RST de la Ubuntu](evidencias/18-wireshark-rst.png)
-
-**Línea de tiempo (3-dic-2026, UTC):**
-
-| Hora UTC | Fuente | Evento |
-|---|---|---|
-| 10:12:18.299 | PCAP | Primer SYN del escaneo |
-| 10:12:18.381 | Suricata | Alerta escaneo SYN |
-| 10:12:20.670 | PCAP | Primer SYN al 445 |
-| 10:12:24.515 | Suricata | Alerta ráfaga SMB |
-| 10:12:24.744 | PCAP | Petición con User-Agent sqlmap |
-| 10:12:25.016 | Suricata | Alerta User-Agent |
-| 10:39:19.198 | PCAP / Suricata | Consulta DNS sospechosa |
-| 10:40:35.029 | PCAP | Primer beacon HTTP |
-| 10:43:35.139 | Suricata | Alerta beacon (4.ª petición) |
-| 13:26:16 – 13:26:38 | Suricata (IPS) | Alertas `blocked` del escaneo |
-
-## 11. MTTD y MTTR
-
-**MTTD** = T_alerta − T0 (primer paquete malicioso) · **MTTR** = T_contención − T_alerta (hasta la contención, no hasta la recuperación total).
-
-```bash
-# T1: primera alerta por regla (cambiar el SID 9000001..9000005)
-tr -d '\0' < logs/eve.json | grep -a '"signature_id":9000001' | head -n 1 | grep -o '"timestamp":"[^"]*"'
-
-# T2: primer bloqueo de la ronda IPS
-tr -d '\0' < logs/eve.json | grep -a '"action":"blocked"' | head -n 1 | grep -o '"timestamp":"[^"]*"'
-```
-
-Normalizar todo a UTC antes de restar (tshark del host muestra -0500; el FortiGate usa `tz=-0800`).
-
-| Fase | Técnica | T0 | T_alerta | MTTD (IDS) |
-|---|---|---|---|---|
-| Escaneo SYN | T1046 | 10:12:18.299541 | 10:12:18.381591 | 0,082 s |
-| SMB | T1021.002 | 10:12:20.670661 | 10:12:24.515961 | 3,845 s |
-| User-Agent | T1595 | 10:12:24.744561 | 10:12:25.016463 | 0,272 s |
-| DNS | T1071.004 | 10:39:19.198850 | 10:39:19.198857 | < 1 ms |
-| Beacon | T1071.001 | 10:40:35.029605 | 10:43:35.139233 | 180,110 s |
-
-- Mediana 0,272 s. La media (36,86 s) la domina el beacon, por eso se reporta **por fase**.
-- El beacon tarda ~3 min por diseño: el umbral `count 4, seconds 300` detecta por periodicidad (compromiso entre rapidez y falsos positivos).
-- El MTTD de DNS es casi cero porque tcpdump y Suricata ven el mismo paquete.
-- Cada valor es una medición única.
-- **MTTR en modo IPS:** pendiente; con `drop` en línea se espera ≈ 0 s.
+Los comandos completos de cada prueba están en [`INFORME.md`](INFORME.md) (sección 8).
 
 ---
 
-## 12. Problemas y lecciones
+## Documentación técnica
 
-- **Wazuh ignoraba el syslog:** bloque `<remote>` sin etiqueta de apertura. `tcpdump` descartó la red como causa (sección 6).
-- **Manager de Wazuh en bucle de reinicio** por el volumen `multigroups` corrupto. Se borró solo ese volumen; nunca `prune -a`:
+| Documento | Contenido |
+|---|---|
+| [`INFORME.md`](INFORME.md) | Informe completo del reto |
+| [Arquitectura](INFORME.md#2-arquitectura) | Topología, VMs, IPs y NAT |
+| [Wazuh e integración](INFORME.md#4-wazuh-e-integración-con-suricata) | Despliegue, lectura de `eve.json`, filtros |
+| [FortiGate y syslog](INFORME.md#6-fortigate-y-syslog-objetivo-3) | Políticas, VIPs y logs |
+| [Reglas propias](INFORME.md#7-reglas-suricata-propias-objetivo-2) | Reglas completas con su explicación |
+| [Modo IPS](INFORME.md#9-modo-ips-con-nfqueue-objetivo-4) | NFQUEUE, `drop` y limitaciones |
+| [Análisis PCAP](INFORME.md#10-análisis-pcap-y-línea-de-tiempo-objetivo-5) | Línea de tiempo del ataque |
+| [MTTD y MTTR](INFORME.md#11-mttd-y-mttr) | Métricas de detección y respuesta |
+| [Problemas y lecciones](INFORME.md#12-problemas-y-lecciones) | Errores encontrados y cómo se resolvieron |
 
-```bash
-cd ~/SOC/wazuh-manager/repo/single-node
-docker compose down
-docker volume rm single-node_wazuh_var_multigroups
-docker compose up -d
-```
+---
 
-- **Disco lleno:** dejó `eve.json` con bytes nulos y `suricata.yaml` vacío.
+## Créditos
 
-```bash
-tr -d '\0' < logs/eve.json | grep -a '...'            # leer eve.json con bytes nulos
-cp config/suricata.yaml.bak config/suricata.yaml      # restaurar configuración
-```
+Proyecto desarrollado por estudiantes para la materia Técnicas de Seguridad Informática I.
 
-- **Ruido «SURICATA Ethertype unknown»:** alerta genérica del motor (serie 2xxxxxx), no de las reglas propias. Se filtra en Wazuh y se aíslan las reglas propias con:
-
-```bash
-grep -E '"signature_id":900000[1-5]' logs/eve.json | tail -n 10
-```
-
-- **Archivos `.swp` de nano** («Bad lock file is ignored»): `rm rules/.local.rules.swp config/.suricata.yaml.swp`.
-- **Zonas horarias:** Suricata en UTC, tshark del host en -0500, FortiGate en -0800.
-- **tcpdump en modo IPS** captura antes de NFQUEUE: los SYN bloqueados siguen apareciendo; la prueba del bloqueo es la ausencia de `[RST, ACK]` de la Ubuntu.
-
-## 13. Pendientes
-
-- [ ] Medir MTTD/MTTR en modo IPS (idealmente 3 rondas)
-- [ ] Respuesta activa de Wazuh o bloqueo de Kali en el FortiGate (proteger WIN-SRV22)
-- [ ] Persistir `iptables` (`sudo apt install -y iptables-persistent && sudo netfilter-persistent save`) y el modo promiscuo de `ens37` (servicio systemd)
-- [ ] Alcance de excelencia: DMZ con la tercera política del FortiGate y tablero de tráfico
-
-## 14. Estructura del repositorio
-
-```
-.
-├── README.md             # este informe
-├── Dockerfile            # imagen local/suricata:ubuntu2604
-├── docker-compose.yml    # servicio suricata-ids
-├── entrypoint.sh         # modo IDS (-i) o IPS (-q) según SURICATA_MODE
-├── config/               # suricata.yaml y configuración
-├── rules/                # local.rules (reglas propias)
-└── evidencias/           # capturas de pantalla
-```
-
-Los certificados de Wazuh, `eve.json`, `suricata.rules` y los PCAP no se publican.
+- `Ricardo Cáceres`
+- `Dylan Cerda`
+- `Sara Fisher`
